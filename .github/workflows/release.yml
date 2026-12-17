@@ -6,11 +6,11 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Версия (тег), например v3.0.0'
+        description: 'Версия (тег), например v3.0.2'
         required: true
-        default: 'v3.0.0'
+        default: 'v3.0.2'
       base_apk_url:
-        description: 'URL оригинального APK Яндекс Музыки (пусто = взять vars.YM_BASE_APK_URL)'
+        description: 'URL базового пакета: APK, universal APK или бандл .apkm/.xapk/.apks (пусто = vars.YM_BASE_APK_URL)'
         required: false
       prerelease:
         description: 'Пометить как pre-release'
@@ -24,6 +24,7 @@ concurrency:
 env:
   CERT_SHA256: '0E:C6:6C:51:28:A7:E0:E4:5C:23:D9:5E:F9:BF:97:2D:D3:D0:6D:46:19:5D:90:0D:BF:22:C1:2F:B6:BC:60:7A'
   LSPATCH_JAR: 'https://github.com/LSPosed/LSPatch/releases/download/v0.6/jar-v0.6-398-release.jar'
+  APKEDITOR_JAR: 'https://github.com/REAndroid/APKEditor/releases/download/V1.4.9/APKEditor-1.4.9.jar'
 
 jobs:
   # 1. Модуль: хуки внутри процесса Яндекс Музыки.
@@ -91,7 +92,9 @@ jobs:
           path: out/*.apk
           if-no-files-found: error
 
-  # 2. Готовое приложение: базовый APK Яндекса + модуль внутри, подписано нашим ключом.
+  # 2. Готовое приложение: базовый пакет Яндекса + модуль внутри, подписано нашим ключом.
+  #    Бандл из Play (base + split_config.*) сначала склеивается в universal APK,
+  #    иначе установка падает с INSTALL_FAILED_MISSING_SPLIT.
   patch:
     needs: module
     if: ${{ (github.event.inputs.base_apk_url || vars.YM_BASE_APK_URL) != '' }}
@@ -123,13 +126,43 @@ jobs:
           echo "$KEY_B64" | base64 -d > "$RUNNER_TEMP/ymmod.jks"
           echo "KS=$RUNNER_TEMP/ymmod.jks" >> "$GITHUB_ENV"
 
-      - name: LSPatch + base APK
+      - name: Fetch base package
         env:
           BASE_URL: ${{ github.event.inputs.base_apk_url || vars.YM_BASE_APK_URL }}
         run: |
-          curl -fL --retry 3 -o lspatch.jar "$LSPATCH_JAR"
-          curl -fL --retry 3 -o base.apk "$BASE_URL"
-          ls -l base.apk
+          curl -fL --retry 3 -o input.bin "$BASE_URL"
+          ls -l input.bin
+
+      - name: Unpack / merge splits
+        run: |
+          python3 - <<'PY'
+          import os, pathlib, shutil, zipfile
+
+          p = pathlib.Path("input.bin")
+          if p.read_bytes()[:4] == b"PK\x03\x04":
+              z = zipfile.ZipFile(p)
+              names = [n for n in z.namelist() if n.lower().endswith(".apk")]
+              if not names:
+                  raise SystemExit("в архиве нет apk")
+              if len(names) == 1:
+                  pathlib.Path("universal.apk").write_bytes(z.read(names[0]))
+                  print("в архиве один apk:", names[0])
+              else:
+                  os.makedirs("splits", exist_ok=True)
+                  for n in names:
+                      out = os.path.join("splits", os.path.basename(n))
+                      pathlib.Path(out).write_bytes(z.read(n))
+                      print("split:", out)
+          else:
+              shutil.copy("input.bin", "universal.apk")
+              print("вход — обычный apk")
+          PY
+          if [ -d splits ]; then
+            curl -fL --retry 3 -o apkeditor.jar "$APKEDITOR_JAR"
+            java -Xmx4g -jar apkeditor.jar m -i splits -o universal.apk
+          fi
+          ls -l universal.apk
+          "${ANDROID_HOME}/build-tools/34.0.0/aapt" dump badging universal.apk | head -3
 
       - name: Patch
         env:
@@ -139,11 +172,13 @@ jobs:
         run: |
           ALIAS="${KEY_ALIAS:-ymmod}"
           PW2="${KEY_PASS2:-$KEY_PASS}"
+          curl -fL --retry 3 -o lspatch.jar "$LSPATCH_JAR"
           mkdir -p out
-          java -Xmx4g -jar lspatch.jar base.apk -m mod/*.apk -o out -f \
+          java -Xmx6g -jar lspatch.jar universal.apk -m mod/*.apk -o out -f \
             -k "$KS" "$KEY_PASS" "$ALIAS" "$PW2"
           APK=$(ls out/*.apk | head -1)
-          VER=$("${ANDROID_HOME}/build-tools/34.0.0/aapt" dump badging "$APK" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p" | head -1)
+          BT="${ANDROID_HOME}/build-tools/34.0.0"
+          VER=$("$BT/aapt" dump badging "$APK" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p" | head -1)
           NAME="YandexMusic-${VER%%-*}-mod.apk"
           mv "$APK" "out/$NAME"
           echo "APK_NAME=$NAME" >> "$GITHUB_ENV"
@@ -152,8 +187,9 @@ jobs:
         run: |
           APK="out/$APK_NAME"
           BT="${ANDROID_HOME}/build-tools/34.0.0"
-          "$BT/aapt" dump badging "$APK" | head -2
+          "$BT/aapt" dump badging "$APK" | head -3
           "$BT/apksigner" verify --print-certs "$APK" | head -3
+          unzip -l "$APK" | grep -cE '^.*lib/arm64-v8a/' || true
           unzip -l "$APK" | grep -E 'assets/lspatch|classes[0-9]*\.dex' | head -5
 
       - uses: actions/upload-artifact@v4
@@ -162,7 +198,7 @@ jobs:
           path: out/*.apk
           if-no-files-found: error
 
-  # 3. Публикация. Если базового APK нет — в релиз уходит только модуль.
+  # 3. Публикация. Если базового пакета нет — в релиз уходит только модуль.
   release:
     needs: [module, patch]
     if: ${{ !cancelled() && needs.module.result == 'success' }}
