@@ -198,7 +198,7 @@ jobs:
           path: out/*.apk
           if-no-files-found: error
 
-  # 3. Публикация. Если базового пакета нет — в релиз уходит только модуль.
+  # 3. Публикация. Патченное приложение публикуется как обычно.
   release:
     needs: [module, patch]
     if: ${{ !cancelled() && needs.module.result == 'success' }}
