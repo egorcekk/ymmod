@@ -72,8 +72,10 @@ jobs:
           SIGNER="${ANDROID_HOME}/build-tools/34.0.0/apksigner"
           "$SIGNER" verify --print-certs "$APK" || true
           SHA=$("$SIGNER" verify --print-certs "$APK" 2>/dev/null | sed -n 's/.*SHA-256 digest: //p' | head -1 | tr -d '\r')
+          SHA=$(echo "$SHA" | tr -d ':' | tr 'a-f' 'A-F')
+          WANT=$(echo "$CERT_SHA256" | tr -d ':' | tr 'a-f' 'A-F')
           echo "cert sha256: $SHA"
-          if [ -n "$SHA" ] && [ "$SHA" != "$CERT_SHA256" ]; then
+          if [ -n "$SHA" ] && [ "$SHA" != "$WANT" ]; then
             echo "::error::APK подписан не тем ключом ($SHA)"
             exit 1
           fi
