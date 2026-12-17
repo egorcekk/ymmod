@@ -43,16 +43,24 @@ Actions → release → Run workflow          # релиз: модуль + го�
 | `ymmod-module` | сам модуль. Нужен LSPatch/LSPosed |
 | `ymmod-patched` | **готовое приложение**: оригинальная Яндекс Музыка с уже вшитым модулем, подписано нашим ключом |
 
-Пропатченный APK собирается из базового APK Яндекса: `LSPatch -m module.apk base.apk`.
-Адрес базового APK берётся из переменной репозитория `YM_BASE_APK_URL`
-(`Settings → Secrets and variables → Actions → Variables`) или из поля `base_apk_url`
-при ручном запуске. Пусто → в релиз уходит только модуль.
+Пропатченный APK собирается из базового пакета Яндекса: `LSPatch -m module.apk base.apk`.
+
+Важно: сборка Музыки из Play — это бандл, а не один файл. Голый `base.apk` не
+ставится (`INSTALL_FAILED_MISSING_SPLIT`), ему нужны `split_config.*`. Поэтому
+адрес из `YM_BASE_APK_URL` (`Settings → Secrets and variables → Actions → Variables`)
+или поля `base_apk_url` может указывать на:
+
+- universal APK (один файл, без split-ов) — патчится как есть;
+- бандл `.apkm` / `.xapk` / `.apks` / zip с `base.apk` + `split_config.*` — CI их
+  склеивает в universal APK через APKEditor, потом патчит.
+
+Пусто → в релиз уходит только модуль.
 
 Локально ничего не собирается — ни модуль, ни готовый APK. Всё делает CI, телефон
 не греется.
 
-Патченный APK нельзя выкладывать в общий доступ — внутри чужой код Яндекса, в репо и в
-релиз он попадает только как личная сборка из твоего же базового APK.
+Готовый APK выходит в релизе вместе с модулем: `YandexMusic-<version>-mod.apk`.
+Бандл Яндекса лежит в релизе `base`, его адрес — в `vars.YM_BASE_APK_URL`.
 
 ## Подпись
 
@@ -81,11 +89,14 @@ release-workflow падает сразу, чтобы не выпускать н�
 2. Ставь APK, зайди в аккаунт.
 3. Открой любой экран, тапни жёлтую кнопку **YM** справа сверху — панель мода.
 
-Свой APK собрать самому:
+Свой APK собрать самому (нужен universal APK, не голый base.apk из бандла):
 
 ```sh
 java -jar lspatch.jar base.apk -m YandexMusicMod-*.apk -o out --force
 ```
+
+Или сначала склеить split-ы: `java -jar APKEditor.jar m -i splits/ -o universal.apk`,
+потом патчить `universal.apk`.
 
 Есть рут и LSPosed — просто активируй модуль, патчить APK не нужно.
 
