@@ -39,7 +39,7 @@ android {
             minifyEnabled false
             // без ключа — debug-подпись, чтобы форк собрал APK из коробки
             def ks = System.getenv('YM_KEYSTORE_FILE')
-            signingConfig (ks && file(ks).exists()) ? signingConfigs.release : signingConfigs.debug
+            signingConfig = (ks && file(ks).exists()) ? signingConfigs.release : signingConfigs.debug
         }
     }
 
