@@ -164,6 +164,19 @@ jobs:
           ls -l universal.apk
           "${ANDROID_HOME}/build-tools/34.0.0/aapt" dump badging universal.apk | head -3
 
+      # Своя подпись + чужое разрешение = INSTALL_FAILED_DUPLICATE_PERMISSION
+      # (com.yandex.permission.READ_CREDENTIALS уже объявлен ru.yandex.weatherplugin).
+      - name: Убрать объявления разрешений Яндекса
+        run: |
+          BT="${ANDROID_HOME}/build-tools/34.0.0"
+          "$BT/aapt" dump xmltree universal.apk --file AndroidManifest.xml | grep 'E: permission ' | head -5 || true
+          python3 tools/strip_permissions.py universal.apk
+          if "$BT/aapt" dump xmltree universal.apk --file AndroidManifest.xml | grep -q 'E: permission '; then
+            echo "объявления разрешений остались"; exit 1
+          fi
+          "$BT/aapt" dump badging universal.apk | head -3
+          "$BT/aapt" dump xmltree universal.apk --file AndroidManifest.xml | grep -c 'E: uses-permission' || true
+
       - name: Patch
         env:
           KEY_PASS: ${{ secrets.YM_KEYSTORE_PASS }}
