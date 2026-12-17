@@ -32,11 +32,27 @@ AES-CTR декод, ID3v2.3 для mp3, VorbisComment + Picture для flac.
 Только в GitHub Actions, локально ничего собирать не нужно:
 
 ```
-Actions → build → Run workflow
+Actions → build → Run workflow            # модуль (+ готовый APK, если задан URL базы)
+Actions → release → Run workflow          # релиз: модуль + готовое приложение
 ```
 
-Артефакт `ymmod-module` — подписанный модуль. Пуш тега `v3.0.0` (или `Actions →
-release → Run workflow`) собирает APK и прикладывает его к GitHub Release.
+Два артефакта:
+
+| Артефакт | Что это |
+|---|---|
+| `ymmod-module` | сам модуль. Нужен LSPatch/LSPosed |
+| `ymmod-patched` | **готовое приложение**: оригинальная Яндекс Музыка с уже вшитым модулем, подписано нашим ключом |
+
+Пропатченный APK собирается из базового APK Яндекса: `LSPatch -m module.apk base.apk`.
+Адрес базового APK берётся из переменной репозитория `YM_BASE_APK_URL`
+(`Settings → Secrets and variables → Actions → Variables`) или из поля `base_apk_url`
+при ручном запуске. Пусто → в релиз уходит только модуль.
+
+Локально ничего не собирается — ни модуль, ни готовый APK. Всё делает CI, телефон
+не греется.
+
+Патченный APK нельзя выкладывать в общий доступ — внутри чужой код Яндекса, в репо и в
+релиз он попадает только как личная сборка из твоего же базового APK.
 
 ## Подпись
 
@@ -59,9 +75,17 @@ release-workflow падает сразу, чтобы не выпускать н�
 
 ## Установка
 
-1. Скачай оригинальный APK Яндекс Музыки.
-2. `java -jar lspatch.jar base.apk -m YandexMusicMod-*.apk -o out --force`
-3. Ставь `out/*.apk`, открой приложение, тапни жёлтую кнопку **YM** справа сверху.
+Готовый APK приходит как `YandexMusic-<version>-mod.apk`:
+
+1. Снеси официальную Яндекс Музыку: подпись другая, поверх не встанет.
+2. Ставь APK, зайди в аккаунт.
+3. Открой любой экран, тапни жёлтую кнопку **YM** справа сверху — панель мода.
+
+Свой APK собрать самому:
+
+```sh
+java -jar lspatch.jar base.apk -m YandexMusicMod-*.apk -o out --force
+```
 
 Есть рут и LSPosed — просто активируй модуль, патчить APK не нужно.
 
@@ -96,12 +120,14 @@ release-workflow падает сразу, чтобы не выпускать н�
 
 ```
 app/src/main/java/com/egorcek/ymmod/
-  Hook.java        точка входа xposed_init, установка прокси
-  Proxy.java       локальный TLS-сервер 127.0.0.1:47123
-  Rewriter.java    правила подмены JSON на пути запроса
-  Api.java         клиент api.music.yandex.net, HMAC для /lyrics
-  Download*.java   скачивание с тегами (ID3 / VorbisComment)
-  Panel.java       панель YM внутри приложения
+  Hook.java          точка входа xposed_init, установка прокси
+  net/ProxyServer.java  локальный TLS-сервер 127.0.0.1:47123
+  net/DnsHook.java   api.music.yandex.net → 127.0.0.1
+  net/TrustHook.java SSLContext/TrustManager под серт прокси
+  net/Rewriter.java  правила подмены JSON на пути запроса
+  api/Api.java       клиент api.music.yandex.net, HMAC для /lyrics
+  dl/Downloader.java скачивание, dl/Tagger.java — ID3 / VorbisComment
+  ui/Panel.java      панель YM внутри приложения
 ```
 
 ## Лицензия
