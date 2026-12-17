@@ -9,6 +9,9 @@ on:
         description: 'Версия (тег), например v3.0.0'
         required: true
         default: 'v3.0.0'
+      base_apk_url:
+        description: 'URL оригинального APK Яндекс Музыки (пусто = взять vars.YM_BASE_APK_URL)'
+        required: false
       prerelease:
         description: 'Пометить как pre-release'
         type: boolean
@@ -20,12 +23,12 @@ concurrency:
 
 env:
   CERT_SHA256: '0E:C6:6C:51:28:A7:E0:E4:5C:23:D9:5E:F9:BF:97:2D:D3:D0:6D:46:19:5D:90:0D:BF:22:C1:2F:B6:BC:60:7A'
+  LSPATCH_JAR: 'https://github.com/LSPosed/LSPatch/releases/download/v0.6/jar-v0.6-398-release.jar'
 
 jobs:
-  release:
+  # 1. Модуль: хуки внутри процесса Яндекс Музыки.
+  module:
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@v4
 
@@ -66,24 +69,112 @@ jobs:
       - name: Sign check
         run: |
           APK=app/build/outputs/apk/release/app-release.apk
-          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -1)
-          echo "using $APKSIGNER"
-          SHA=$("$APKSIGNER" verify --print-certs "$APK" | grep -i 'SHA-256 digest' | head -1 | awk '{print $NF}')
+          SHA=$(apksigner verify --print-certs "$APK" | grep -i 'SHA-256 digest' | head -1 | awk '{print $NF}')
           echo "cert sha256: $SHA"
-          SHA_N=$(echo "$SHA" | tr -d ':' | tr 'A-F' 'a-f')
-          EXP_N=$(echo "$CERT_SHA256" | tr -d ':' | tr 'A-F' 'a-f')
-          if [ -z "$SHA_N" ] || [ "$SHA_N" != "$EXP_N" ]; then
+          if [ "$SHA" != "$CERT_SHA256" ]; then
             echo "::error::APK подписан не тем ключом"
             exit 1
           fi
 
+      - name: Package module
+        run: |
+          mkdir -p out
+          cp app/build/outputs/apk/release/app-release.apk "out/ymmod-module-${{ github.event_name == 'workflow_dispatch' && github.event.inputs.version || github.ref_name }}.apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: module
+          path: out/*.apk
+          if-no-files-found: error
+
+  # 2. Готовое приложение: базовый APK Яндекса + модуль внутри, подписано нашим ключом.
+  patch:
+    needs: module
+    if: ${{ (github.event.inputs.base_apk_url || vars.YM_BASE_APK_URL) != '' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: module
+          path: mod
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'build-tools;34.0.0'
+
+      - name: Keystore
+        env:
+          KEY_B64: ${{ secrets.YM_KEYSTORE_B64 }}
+          KEY_PASS: ${{ secrets.YM_KEYSTORE_PASS }}
+        run: |
+          if [ -z "$KEY_B64" ]; then
+            echo "::error::нет секрета YM_KEYSTORE_B64"
+            exit 1
+          fi
+          echo "$KEY_B64" | base64 -d > "$RUNNER_TEMP/ymmod.jks"
+          echo "KS=$RUNNER_TEMP/ymmod.jks" >> "$GITHUB_ENV"
+
+      - name: LSPatch + base APK
+        env:
+          BASE_URL: ${{ github.event.inputs.base_apk_url || vars.YM_BASE_APK_URL }}
+        run: |
+          curl -fL --retry 3 -o lspatch.jar "$LSPATCH_JAR"
+          curl -fL --retry 3 -o base.apk "$BASE_URL"
+          ls -l base.apk
+
+      - name: Patch
+        env:
+          KEY_PASS: ${{ secrets.YM_KEYSTORE_PASS }}
+          KEY_ALIAS: ${{ secrets.YM_KEY_ALIAS }}
+          KEY_PASS2: ${{ secrets.YM_KEY_PASS }}
+        run: |
+          ALIAS="${KEY_ALIAS:-ymmod}"
+          PW2="${KEY_PASS2:-$KEY_PASS}"
+          mkdir -p out
+          java -Xmx4g -jar lspatch.jar base.apk -m mod/*.apk -o out -f \
+            -k "$KS" "$KEY_PASS" "$ALIAS" "$PW2"
+          APK=$(ls out/*.apk | head -1)
+          VER=$(aapt dump badging "$APK" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p" | head -1)
+          NAME="YandexMusic-${VER%%-*}-mod.apk"
+          mv "$APK" "out/$NAME"
+          echo "APK_NAME=$NAME" >> "$GITHUB_ENV"
+
+      - name: Verify patched APK
+        run: |
+          APK="out/$APK_NAME"
+          aapt dump badging "$APK" | head -2
+          apksigner verify --print-certs "$APK" | head -3
+          unzip -l "$APK" | grep -E 'assets/lspatch|classes[0-9]*\.dex' | head -5
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: patched
+          path: out/*.apk
+          if-no-files-found: error
+
+  # 3. Публикация. Если базового APK нет — в релиз уходит только модуль.
+  release:
+    needs: [module, patch]
+    if: ${{ !cancelled() && needs.module.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dl
+          merge-multiple: true
+
       - name: Package
         run: |
           mkdir -p out
-          APK=app/build/outputs/apk/release/app-release.apk
-          VER=$("$ANDROID_HOME/build-tools/34.0.0/aapt" dump badging "$APK" | sed -n "s/.*versionName='\\([^']*\\)'.*/\\1/p")
-          cp "$APK" "out/YandexMusicMod-$VER.apk"
-          sha256sum "out/YandexMusicMod-$VER.apk" | tee out/SHA256SUMS.txt
+          cp dl/*.apk out/
+          cd out && sha256sum *.apk | tee SHA256SUMS.txt && ls -l
 
       - uses: softprops/action-gh-release@v2
         with:
