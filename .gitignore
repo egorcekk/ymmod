@@ -4,8 +4,9 @@ build/
 local.properties
 .idea/
 *.iml
-*.jks
 *.keystore
+!app/ymmod.jks
 captures/
-.DS_Store
+dist/
 out/
+.DS_Store

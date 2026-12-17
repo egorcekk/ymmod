@@ -8,8 +8,11 @@ android {
         applicationId 'com.egorcek.ymmod'
         minSdk 26
         targetSdk 34
-        versionCode 300
-        versionName '3.0.0-android'
+        // версия задаётся тегом в release.yml; по умолчанию — 3.0.0
+        def vn = (project.findProperty('verName') ?: '3.0.0') as String
+        def p = (vn.replaceAll(/[-+].*$/, '').tokenize('.') + ['0', '0']).take(3).collect { it.toString().toInteger() }
+        versionCode p[0] * 10000 + p[1] * 100 + p[2]
+        versionName vn
         buildConfigField "String", "GENIUS_TOKEN", "\"${project.findProperty('geniusToken') ?: ''}\""
     }
 
@@ -18,23 +21,21 @@ android {
     }
 
     signingConfigs {
-        // CI подписывает релиз debug-ключом, чтобы APK ставился без возни
+        // Ключ лежит в репо: сборки из любого места подписываются одинаково,
+        // и обновление ставится поверх без удаления приложения.
+        // SHA-256 сертификата зафиксирован в README — сверяй перед установкой.
         release {
-            def ks = file("${System.getProperty('user.home')}/.android/debug.keystore")
-            if (ks.exists()) {
-                storeFile ks
-                storePassword 'android'
-                keyAlias 'androiddebugkey'
-                keyPassword 'android'
-            }
+            storeFile file('ymmod.jks')
+            storePassword 'egorcekymmod'
+            keyAlias 'ymmod'
+            keyPassword 'egorcekymmod'
         }
     }
 
     buildTypes {
         release {
             minifyEnabled false
-            signingConfig file("${System.getProperty('user.home')}/.android/debug.keystore").exists()
-                    ? signingConfigs.release : signingConfigs.debug
+            signingConfig signingConfigs.release
         }
     }
 

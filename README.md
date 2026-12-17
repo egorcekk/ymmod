@@ -29,15 +29,30 @@ AES-CTR декод, ID3v2.3 для mp3, VorbisComment + Picture для flac.
 
 ## Сборка
 
-GitHub Actions, ничего локально ставить не нужно:
+Только в GitHub Actions, локально ничего собирать не нужно:
 
 ```
 Actions → build → Run workflow
 ```
 
-Артефакт `ymmod-module` — собранный модуль.
+Артефакт `ymmod-module` — подписанный модуль. Пуш тега `v3.0.0` (или `Actions →
+release → Run workflow`) собирает APK и прикладывает его к GitHub Release.
 
-Локально: `gradle assembleRelease` при наличии Android SDK (compileSdk 33) и JDK 17.
+## Подпись
+
+APK подписывается ключом `app/ymmod.jks` (alias `ymmod`, пароль `egorcekymmod`),
+он лежит в репо — поэтому **любая** сборка ставится поверх предыдущей как обновление.
+
+Сертификат, который должен быть у любого правильного APK:
+
+```
+SHA-256: 0E:C6:6C:51:28:A7:E0:E4:5C:23:D9:5E:F9:BF:97:2D:D3:D0:6D:46:19:5D:90:0D:BF:22:C1:2F:B6:BC:60:7A
+```
+
+Проверить чужой APK: `apksigner verify --print-certs file.apk`.
+
+Если у тебя уже стоит сборка с другим ключом — один раз удали приложение, дальше
+обновления идут поверх.
 
 ## Установка
 

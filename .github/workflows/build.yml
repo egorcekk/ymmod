@@ -3,15 +3,22 @@ name: build
 on:
   push:
     branches: [main]
-    tags: ['v*']
+  pull_request:
   workflow_dispatch:
     inputs:
       base_apk_url:
-        description: 'URL оригинального APK Яндекс Музыки для патча (необязательно)'
+        description: 'URL оригинального APK Яндекс Музыки — сразу собрать пропатченный'
         required: false
 
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CERT_SHA256: '0E:C6:6C:51:28:A7:E0:E4:5C:23:D9:5E:F9:BF:97:2D:D3:D0:6D:46:19:5D:90:0D:BF:22:C1:2F:B6:BC:60:7A'
+
 jobs:
-  module:
+  build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -22,37 +29,46 @@ jobs:
           java-version: '17'
 
       - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platforms;android-34 build-tools;34.0.0'
 
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-
-      - name: Debug keystore
-        run: |
-          mkdir -p "$HOME/.android"
-          keytool -genkeypair -v -keystore "$HOME/.android/debug.keystore" \
-            -storepass android -keypass android -alias androiddebugkey \
-            -keyalg RSA -keysize 2048 -validity 10000 \
-            -dname "CN=Android Debug,O=Android,C=US" || true
 
       - name: Build module APK
         env:
           GENIUS_TOKEN: ${{ secrets.GENIUS_TOKEN }}
         run: gradle --no-daemon -PgeniusToken="$GENIUS_TOKEN" assembleRelease
 
-      - name: Rename
+      - name: Sign check
+        run: |
+          APK=app/build/outputs/apk/release/app-release.apk
+          test -f "$APK"
+          SHA=$(apksigner verify --print-certs "$APK" | grep -i 'SHA-256 digest' | head -1 | awk '{print $NF}')
+          echo "cert sha256: $SHA"
+          if [ "$SHA" != "$CERT_SHA256" ]; then
+            echo "::error::APK подписан не тем ключом — обновление поверх не встанет"
+            exit 1
+          fi
+          apksigner verify --verbose "$APK" | head -5
+
+      - name: Package
         run: |
           mkdir -p out
-          cp app/build/outputs/apk/release/app-release.apk \
-             "out/YandexMusicMod-$(date +%Y%m%d)-by-egorcek.apk"
+          APK=app/build/outputs/apk/release/app-release.apk
+          VER=$("$ANDROID_HOME/build-tools/34.0.0/aapt" dump badging "$APK" | sed -n "s/.*versionName='\\([^']*\\)'.*/\\1/p")
+          cp "$APK" "out/YandexMusicMod-$VER.apk"
+          sha256sum "out/YandexMusicMod-$VER.apk"
 
       - uses: actions/upload-artifact@v4
         with:
           name: ymmod-module
           path: out/*.apk
+          if-no-files-found: error
 
   patch:
-    needs: module
+    needs: build
     if: github.event_name == 'workflow_dispatch' && github.event.inputs.base_apk_url != ''
     runs-on: ubuntu-latest
     steps:
@@ -67,8 +83,7 @@ jobs:
           java-version: '17'
 
       - name: Get LSPatch
-        run: |
-          curl -fL -o lspatch.jar https://github.com/LSPosed/LSPatch/releases/latest/download/lspatch.jar
+        run: curl -fL -o lspatch.jar https://github.com/LSPosed/LSPatch/releases/latest/download/lspatch.jar
 
       - name: Download base APK
         run: curl -fL -o base.apk "${{ github.event.inputs.base_apk_url }}"
@@ -82,19 +97,3 @@ jobs:
         with:
           name: ymmod-patched
           path: out/*.apk
-
-  release:
-    needs: module
-    if: startsWith(github.ref, 'refs/tags/')
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: ymmod-module
-          path: out
-
-      - uses: softprops/action-gh-release@v2
-        with:
-          files: out/*.apk
