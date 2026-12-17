@@ -100,6 +100,8 @@ jobs:
     if: ${{ (github.event.inputs.base_apk_url || vars.YM_BASE_APK_URL) != '' }}
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+
       - uses: actions/download-artifact@v4
         with:
           name: module
@@ -169,13 +171,16 @@ jobs:
       - name: Убрать объявления разрешений Яндекса
         run: |
           BT="${ANDROID_HOME}/build-tools/34.0.0"
-          "$BT/aapt" dump xmltree universal.apk --file AndroidManifest.xml | grep 'E: permission ' | head -5 || true
+          echo "-- объявления до:"
+          "$BT/aapt" dump xmltree universal.apk AndroidManifest.xml | grep 'E: permission ' | head -5 || true
           python3 tools/strip_permissions.py universal.apk
-          if "$BT/aapt" dump xmltree universal.apk --file AndroidManifest.xml | grep -q 'E: permission '; then
-            echo "объявления разрешений остались"; exit 1
+          if "$BT/aapt" dump xmltree universal.apk AndroidManifest.xml | grep -q 'E: permission '; then
+            echo "::error::объявления разрешений остались"
+            exit 1
           fi
+          echo "-- uses-permission после:"
+          "$BT/aapt" dump xmltree universal.apk AndroidManifest.xml | grep -c 'E: uses-permission' || true
           "$BT/aapt" dump badging universal.apk | head -3
-          "$BT/aapt" dump xmltree universal.apk --file AndroidManifest.xml | grep -c 'E: uses-permission' || true
 
       - name: Patch
         env:
