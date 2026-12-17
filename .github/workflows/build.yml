@@ -61,13 +61,15 @@ jobs:
         run: |
           APK=app/build/outputs/apk/release/app-release.apk
           test -f "$APK"
-          SHA=$(apksigner verify --print-certs "$APK" | grep -i 'SHA-256 digest' | head -1 | awk '{print $NF}')
+          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -1)
+          echo "using $APKSIGNER"
+          SHA=$("$APKSIGNER" verify --print-certs "$APK" | grep -i 'SHA-256 digest' | head -1 | awk '{print $NF}')
           echo "cert sha256: $SHA"
           if [ "${{ steps.key.outputs.signed }}" = "project" ] && [ "$SHA" != "$CERT_SHA256" ]; then
             echo "::error::APK подписан не тем ключом — обновление поверх не встанет"
             exit 1
           fi
-          apksigner verify --verbose "$APK" | head -5
+          "$APKSIGNER" verify --verbose "$APK" | head -5
 
       - name: Package
         run: |

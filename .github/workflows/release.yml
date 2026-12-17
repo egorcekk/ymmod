@@ -66,7 +66,9 @@ jobs:
       - name: Sign check
         run: |
           APK=app/build/outputs/apk/release/app-release.apk
-          SHA=$(apksigner verify --print-certs "$APK" | grep -i 'SHA-256 digest' | head -1 | awk '{print $NF}')
+          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -1)
+          echo "using $APKSIGNER"
+          SHA=$("$APKSIGNER" verify --print-certs "$APK" | grep -i 'SHA-256 digest' | head -1 | awk '{print $NF}')
           echo "cert sha256: $SHA"
           if [ "$SHA" != "$CERT_SHA256" ]; then
             echo "::error::APK подписан не тем ключом"
