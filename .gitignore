@@ -4,8 +4,10 @@ build/
 local.properties
 .idea/
 *.iml
+*.jks
 *.keystore
-!app/ymmod.jks
+*.p12
+!app/src/main/assets/proxy.p12
 captures/
 dist/
 out/

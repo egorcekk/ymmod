@@ -42,6 +42,19 @@ jobs:
         with:
           gradle-version: '8.9'
 
+      - name: Signing key
+        env:
+          KEY_B64: ${{ secrets.YM_KEYSTORE_B64 }}
+          KEY_PASS: ${{ secrets.YM_KEYSTORE_PASS }}
+        run: |
+          if [ -z "$KEY_B64" ]; then
+            echo "::error::нет секрета YM_KEYSTORE_B64 — релиз нельзя подписать стабильным ключом"
+            exit 1
+          fi
+          echo "$KEY_B64" | base64 -d > "$RUNNER_TEMP/ymmod.jks"
+          echo "YM_KEYSTORE_FILE=$RUNNER_TEMP/ymmod.jks" >> "$GITHUB_ENV"
+          echo "YM_KEYSTORE_PASS=$KEY_PASS" >> "$GITHUB_ENV"
+
       - name: Build module APK
         env:
           GENIUS_TOKEN: ${{ secrets.GENIUS_TOKEN }}

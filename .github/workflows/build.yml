@@ -36,6 +36,22 @@ jobs:
         with:
           gradle-version: '8.9'
 
+      - name: Signing key
+        id: key
+        env:
+          KEY_B64: ${{ secrets.YM_KEYSTORE_B64 }}
+          KEY_PASS: ${{ secrets.YM_KEYSTORE_PASS }}
+        run: |
+          if [ -n "$KEY_B64" ]; then
+            echo "$KEY_B64" | base64 -d > "$RUNNER_TEMP/ymmod.jks"
+            echo "YM_KEYSTORE_FILE=$RUNNER_TEMP/ymmod.jks" >> "$GITHUB_ENV"
+            echo "YM_KEYSTORE_PASS=$KEY_PASS" >> "$GITHUB_ENV"
+            echo "signed=project" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::YM_KEYSTORE_B64 не задан — сборка подпишется debug-ключом"
+            echo "signed=debug" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Build module APK
         env:
           GENIUS_TOKEN: ${{ secrets.GENIUS_TOKEN }}
@@ -47,7 +63,7 @@ jobs:
           test -f "$APK"
           SHA=$(apksigner verify --print-certs "$APK" | grep -i 'SHA-256 digest' | head -1 | awk '{print $NF}')
           echo "cert sha256: $SHA"
-          if [ "$SHA" != "$CERT_SHA256" ]; then
+          if [ "${{ steps.key.outputs.signed }}" = "project" ] && [ "$SHA" != "$CERT_SHA256" ]; then
             echo "::error::APK подписан не тем ключом — обновление поверх не встанет"
             exit 1
           fi

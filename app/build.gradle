@@ -21,21 +21,25 @@ android {
     }
 
     signingConfigs {
-        // Ключ лежит в репо: сборки из любого места подписываются одинаково,
-        // и обновление ставится поверх без удаления приложения.
-        // SHA-256 сертификата зафиксирован в README — сверяй перед установкой.
+        // Ключ в репозиторий не кладём: CI раскладывает его из secrets.YM_KEYSTORE_B64.
+        // Пароль — secrets.YM_KEYSTORE_PASS, alias по умолчанию ymmod.
         release {
-            storeFile file('ymmod.jks')
-            storePassword 'egorcekymmod'
-            keyAlias 'ymmod'
-            keyPassword 'egorcekymmod'
+            def ks = System.getenv('YM_KEYSTORE_FILE')
+            if (ks && file(ks).exists()) {
+                storeFile file(ks)
+                storePassword System.getenv('YM_KEYSTORE_PASS') ?: ''
+                keyAlias System.getenv('YM_KEY_ALIAS') ?: 'ymmod'
+                keyPassword System.getenv('YM_KEY_PASS') ?: System.getenv('YM_KEYSTORE_PASS') ?: ''
+            }
         }
     }
 
     buildTypes {
         release {
             minifyEnabled false
-            signingConfig signingConfigs.release
+            // без ключа — debug-подпись, чтобы форк собрал APK из коробки
+            def ks = System.getenv('YM_KEYSTORE_FILE')
+            signingConfig (ks && file(ks).exists()) ? signingConfigs.release : signingConfigs.debug
         }
     }
 
