@@ -69,10 +69,11 @@ jobs:
       - name: Sign check
         run: |
           APK=app/build/outputs/apk/release/app-release.apk
-          SHA=$(apksigner verify --print-certs "$APK" | grep -i 'SHA-256 digest' | head -1 | awk '{print $NF}')
-          echo "cert sha256: $SHA"
+          SIGNER="${ANDROID_HOME}/build-tools/34.0.0/apksigner"
+          "$SIGNER" verify --print-certs "$APK"
+          SHA=$("$SIGNER" verify --print-certs "$APK" | sed -n 's/.*SHA-256 digest: //p' | head -1 | tr -d '\r')
           if [ "$SHA" != "$CERT_SHA256" ]; then
-            echo "::error::APK подписан не тем ключом"
+            echo "::error::APK подписан не тем ключом ($SHA)"
             exit 1
           fi
 
@@ -139,7 +140,7 @@ jobs:
           java -Xmx4g -jar lspatch.jar base.apk -m mod/*.apk -o out -f \
             -k "$KS" "$KEY_PASS" "$ALIAS" "$PW2"
           APK=$(ls out/*.apk | head -1)
-          VER=$(aapt dump badging "$APK" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p" | head -1)
+          VER=$("${ANDROID_HOME}/build-tools/34.0.0/aapt" dump badging "$APK" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p" | head -1)
           NAME="YandexMusic-${VER%%-*}-mod.apk"
           mv "$APK" "out/$NAME"
           echo "APK_NAME=$NAME" >> "$GITHUB_ENV"
@@ -147,8 +148,9 @@ jobs:
       - name: Verify patched APK
         run: |
           APK="out/$APK_NAME"
-          aapt dump badging "$APK" | head -2
-          apksigner verify --print-certs "$APK" | head -3
+          BT="${ANDROID_HOME}/build-tools/34.0.0"
+          "$BT/aapt" dump badging "$APK" | head -2
+          "$BT/apksigner" verify --print-certs "$APK" | head -3
           unzip -l "$APK" | grep -E 'assets/lspatch|classes[0-9]*\.dex' | head -5
 
       - uses: actions/upload-artifact@v4
