@@ -1,0 +1,100 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      base_apk_url:
+        description: 'URL оригинального APK Яндекс Музыки для патча (необязательно)'
+        required: false
+
+jobs:
+  module:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: android-actions/setup-android@v3
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Debug keystore
+        run: |
+          mkdir -p "$HOME/.android"
+          keytool -genkeypair -v -keystore "$HOME/.android/debug.keystore" \
+            -storepass android -keypass android -alias androiddebugkey \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=Android Debug,O=Android,C=US" || true
+
+      - name: Build module APK
+        env:
+          GENIUS_TOKEN: ${{ secrets.GENIUS_TOKEN }}
+        run: gradle --no-daemon -PgeniusToken="$GENIUS_TOKEN" assembleRelease
+
+      - name: Rename
+        run: |
+          mkdir -p out
+          cp app/build/outputs/apk/release/app-release.apk \
+             "out/YandexMusicMod-$(date +%Y%m%d)-by-egorcek.apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ymmod-module
+          path: out/*.apk
+
+  patch:
+    needs: module
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.base_apk_url != ''
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ymmod-module
+          path: mod
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Get LSPatch
+        run: |
+          curl -fL -o lspatch.jar https://github.com/LSPosed/LSPatch/releases/latest/download/lspatch.jar
+
+      - name: Download base APK
+        run: curl -fL -o base.apk "${{ github.event.inputs.base_apk_url }}"
+
+      - name: Patch
+        run: |
+          mkdir -p out
+          java -jar lspatch.jar base.apk -m mod/*.apk -o out --force
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ymmod-patched
+          path: out/*.apk
+
+  release:
+    needs: module
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ymmod-module
+          path: out
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: out/*.apk
