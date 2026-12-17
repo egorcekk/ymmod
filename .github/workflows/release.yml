@@ -70,7 +70,9 @@ jobs:
           echo "using $APKSIGNER"
           SHA=$("$APKSIGNER" verify --print-certs "$APK" | grep -i 'SHA-256 digest' | head -1 | awk '{print $NF}')
           echo "cert sha256: $SHA"
-          if [ "$SHA" != "$CERT_SHA256" ]; then
+          SHA_N=$(echo "$SHA" | tr -d ':' | tr 'A-F' 'a-f')
+          EXP_N=$(echo "$CERT_SHA256" | tr -d ':' | tr 'A-F' 'a-f')
+          if [ -z "$SHA_N" ] || [ "$SHA_N" != "$EXP_N" ]; then
             echo "::error::APK подписан не тем ключом"
             exit 1
           fi
