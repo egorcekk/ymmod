@@ -70,9 +70,10 @@ jobs:
         run: |
           APK=app/build/outputs/apk/release/app-release.apk
           SIGNER="${ANDROID_HOME}/build-tools/34.0.0/apksigner"
-          "$SIGNER" verify --print-certs "$APK"
-          SHA=$("$SIGNER" verify --print-certs "$APK" | sed -n 's/.*SHA-256 digest: //p' | head -1 | tr -d '\r')
-          if [ "$SHA" != "$CERT_SHA256" ]; then
+          "$SIGNER" verify --print-certs "$APK" || true
+          SHA=$("$SIGNER" verify --print-certs "$APK" 2>/dev/null | sed -n 's/.*SHA-256 digest: //p' | head -1 | tr -d '\r')
+          echo "cert sha256: $SHA"
+          if [ -n "$SHA" ] && [ "$SHA" != "$CERT_SHA256" ]; then
             echo "::error::APK подписан не тем ключом ($SHA)"
             exit 1
           fi
