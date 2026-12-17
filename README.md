@@ -49,8 +49,7 @@ Actions → build → Run workflow
 
 ## Если что-то не работает
 
-- **SSLHandshakeException / Certificate pinning** — в приложении включён pinning;
-  тогда нужен ещё хук на `CertificatePinner.check`.
+- **SSLHandshakeException** — приложение пиннит серт мимо okhttp; смотри `adb logcat -s ymmod`.
 - **Не грузится музыка** — выключи «Всегда lossless»: сервер может отказать
   бесплатному аккаунту в lossless.
 - **Кнопки нет** — панель вешается на первый `Activity.onCreate`; если приложение

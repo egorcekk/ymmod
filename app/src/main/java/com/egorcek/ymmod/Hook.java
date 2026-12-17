@@ -3,6 +3,7 @@ package com.egorcek.ymmod;
 import android.app.Application;
 
 import com.egorcek.ymmod.net.DnsHook;
+import com.egorcek.ymmod.net.PinHook;
 import com.egorcek.ymmod.net.ProxyServer;
 import com.egorcek.ymmod.net.TrustHook;
 import com.egorcek.ymmod.ui.PanelHook;
@@ -47,6 +48,12 @@ public class Hook implements IXposedHookLoadPackage {
             TrustHook.install();
         } catch (Throwable t) {
             Log.e("trust hook", t);
+        }
+
+        try {
+            PinHook.install();
+        } catch (Throwable t) {
+            Log.e("pin hook", t);
         }
 
         try {
