@@ -19,7 +19,7 @@ import zipfile
 RES_STRING_POOL = 0x0001
 START_ELEMENT = 0x0102
 END_ELEMENT = 0x0103
-DROP_PREFIX = "com.yandex.permission."
+DROP_PREFIX = "com.yandex."
 
 
 class Axml:
