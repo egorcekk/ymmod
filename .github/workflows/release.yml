@@ -268,15 +268,17 @@ jobs:
             out/SHA256SUMS.txt
 
       - name: Проверить, что файлы скачиваются
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="${{ github.event_name == 'workflow_dispatch' && github.event.inputs.version || github.ref_name }}"
-          for f in out/*.apk out/SHA256SUMS.txt; do
-            name=$(basename "$f")
-            enc=${name// /%20}
-            url="https://github.com/${{ github.repository }}/releases/download/$TAG/$enc"
-            want=$(stat -c %s "$f")
-            code=$(curl -sS -L -o /dev/null -w '%{http_code}' -r 0-1023 "$url")
-            len=$(curl -sS -L -r 0-0 -D - -o /dev/null "$url" | tr -d '\r' | sed -n 's/^[Cc]ontent-[Rr]ange: bytes 0-0\/\([0-9]*\).*/\1/p')
-            echo "$name: http=$code size=$len/$want"
-            [ "$code" = "206" ] && [ "$len" = "$want" ] || { echo "::error::$name не скачивается целиком"; exit 1; }
-          done
+          # имя ассета и его label могут расходиться — берём настоящий download url из API
+          gh release view "$TAG" --repo "${{ github.repository }}" \
+            --json assets -q '.assets[] | "\(.name)\t\(.size)\t\(.url)"' > assets.tsv
+          while IFS=$'\t' read -r name want url; do
+            [ -z "$name" ] && continue
+            read -r code got <<< "$(curl -sSL -o /dev/null -w '%{http_code} %{size_download}' "$url")"
+            echo "$name: http=$code bytes=$got/$want"
+            [ "$code" = "200" ] && [ "$got" = "$want" ] \
+              || { echo "::error::$name не скачивается целиком"; exit 1; }
+          done < assets.tsv
