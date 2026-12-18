@@ -116,6 +116,12 @@ jobs:
         with:
           packages: 'build-tools;34.0.0'
 
+      # zipalign -P 16 (страницы 16 КиБ) есть только в свежих build-tools
+      - name: build-tools 35 (zipalign -P)
+        run: |
+          yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" 'build-tools;35.0.0' > /dev/null
+          "${ANDROID_HOME}/build-tools/35.0.0/zipalign" 2>&1 | head -5 || true
+
       - name: Keystore
         env:
           KEY_B64: ${{ secrets.YM_KEYSTORE_B64 }}
@@ -196,6 +202,18 @@ jobs:
             -k "$KS" "$KEY_PASS" "$ALIAS" "$PW2"
           APK=$(ls out/*.apk | head -1)
           BT="${ANDROID_HOME}/build-tools/34.0.0"
+          ZA="${ANDROID_HOME}/build-tools/35.0.0/zipalign"
+
+          # extractNativeLibs=false: .so лежат STORED, их надо выровнять по 16 КиБ,
+          # иначе установка падает с "Failed to extract native libraries, res=-2".
+          # zipalign ломает подпись — выравниваем и подписываем заново тем же ключом.
+          "$ZA" -P 16 -f 4 "$APK" aligned.apk
+          "$BT/apksigner" sign --ks "$KS" --ks-pass "pass:$KEY_PASS" \
+            --ks-key-alias "$ALIAS" --key-pass "pass:$PW2" \
+            --in aligned.apk --out final.apk
+          rm -f aligned.apk "$APK"
+          mv final.apk "$APK"
+
           VER=$("$BT/aapt" dump badging "$APK" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p" | head -1)
           NAME="YandexMusic-${VER%%-*}-mod.apk"
           mv "$APK" "out/$NAME"
@@ -207,6 +225,8 @@ jobs:
           BT="${ANDROID_HOME}/build-tools/34.0.0"
           "$BT/aapt" dump badging "$APK" | head -3
           "$BT/apksigner" verify --print-certs "$APK" | head -3
+          ZA="${ANDROID_HOME}/build-tools/35.0.0/zipalign"
+          "$ZA" -c -P 16 4 "$APK" && echo "выравнивание 16 КиБ: ок"
           unzip -l "$APK" | grep -cE '^.*lib/arm64-v8a/' || true
           unzip -l "$APK" | grep -E 'assets/lspatch|classes[0-9]*\.dex' | head -5
 
