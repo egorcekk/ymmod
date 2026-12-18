@@ -3,6 +3,7 @@ package com.egorcek.ymmod.api;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.FileOutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLEncoder;
@@ -86,9 +87,15 @@ public final class Api {
             try {
                 JSONObject resp = getJson(url, auth);
                 JSONObject di = resp == null ? null : resp.optJSONObject("downloadInfo");
-                if (di != null && trackId.equals(di.optString("trackId"))) return di;
                 if (di != null) {
-                    Log.d("file-info track mismatch " + di.optString("trackId") + " != " + trackId);
+                    // на ссылку /album/{a}/track/{t} API отвечает downloadInfo с голым trackId —
+                    // это не повод выбрасывать ссылку, главное что есть url
+                    if (!di.optString("url", "").isEmpty()) {
+                        if (!trackId.equals(di.optString("trackId"))) {
+                            Log.d("file-info trackId " + di.optString("trackId") + " для " + trackId);
+                        }
+                        return di;
+                    }
                 }
             } catch (Throwable t) {
                 Log.e("file-info", t);
@@ -160,6 +167,34 @@ public final class Api {
         }
     }
 
+    /** Плейлист по uuid из ссылки music.yandex.ru/playlists/<uuid>. */
+    public static JSONArray playlistUuidTracks(String uuid, String auth) {
+        String[] paths = {"/playlists/", "/playlist/"};
+        for (String path : paths) {
+            try {
+                JSONObject resp = getJsonObject(BASE + path + enc(uuid)
+                        + "?resumeStream=false&richTracks=false", auth);
+                if (resp == null) continue;
+                JSONObject result = resp.optJSONObject("result");
+                if (result == null) continue;
+                JSONArray tracks = result.optJSONArray("tracks");
+                if (tracks == null) continue;
+                JSONArray ids = new JSONArray();
+                for (int i = 0; i < tracks.length(); i++) {
+                    JSONObject tr = tracks.optJSONObject(i);
+                    if (tr == null) continue;
+                    String id = tr.optString("id", null);
+                    if (id == null) id = tr.optString("trackId", null);
+                    if (id != null) ids.put(id);
+                }
+                if (ids.length() > 0) return ids;
+            } catch (Throwable t) {
+                Log.e("playlist uuid " + uuid, t);
+            }
+        }
+        return null;
+    }
+
     public static JSONArray artistTracks(String artistId, String auth) {
         try {
             JSONObject resp = getJsonObject(BASE + "/artists/" + enc(artistId) + "/track-ids", auth);
@@ -228,6 +263,49 @@ public final class Api {
             while ((r = in.read(buf)) > 0) out.write(buf, 0, r);
             in.close();
             return out.toByteArray();
+        } finally {
+            DnsHook.BYPASS.remove();
+        }
+    }
+
+    public interface ByteProgress {
+        void on(int percent);
+    }
+
+    /** Потоковое скачивание аудио в файл. null — успех, иначе причина. */
+    public static String downloadTo(String url, java.io.File dst, ByteProgress cb) {
+        DnsHook.BYPASS.set(Boolean.TRUE);
+        try {
+            HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+            c.setConnectTimeout(15000);
+            c.setReadTimeout(60000);
+            c.setRequestProperty("User-Agent", "Yandex-Music-Android");
+            int code = c.getResponseCode();
+            if (code >= 400) return "HTTP " + code;
+            long total = c.getContentLengthLong();
+            try (InputStream in = c.getInputStream();
+                 OutputStream out = new java.io.FileOutputStream(dst)) {
+                byte[] buf = new byte[64 * 1024];
+                long got = 0;
+                int r;
+                int lastPct = -1;
+                while ((r = in.read(buf)) > 0) {
+                    out.write(buf, 0, r);
+                    got += r;
+                    if (total > 0 && cb != null) {
+                        int pct = (int) (got * 100 / total);
+                        if (pct / 10 != lastPct / 10) {
+                            lastPct = pct;
+                            cb.on(pct);
+                        }
+                    }
+                }
+            }
+            if (dst.length() == 0) return "пустой ответ";
+            return null;
+        } catch (Throwable t) {
+            Log.e("download " + url, t);
+            return String.valueOf(t.getMessage());
         } finally {
             DnsHook.BYPASS.remove();
         }
