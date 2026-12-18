@@ -31,40 +31,59 @@ public class Hook implements IXposedHookLoadPackage {
 
         Log.d("loading into " + lpparam.packageName + " (" + lpparam.processName + ")");
 
+        Application app = null;
         try {
-            Application app = appOf(lpparam);
+            app = appOf(lpparam);
+        } catch (Throwable t) {
+            Log.e("app", t);
+        }
+        Crash.install(app);
+
+        try {
             if (app != null) Config.init(app);
+            Crash.note("config ok");
         } catch (Throwable t) {
             Log.e("config", t);
+            Crash.note("config FAIL " + t);
         }
 
         try {
             DnsHook.install();
+            Crash.note("dns ok");
         } catch (Throwable t) {
+            Crash.note("dns FAIL " + t);
             Log.e("dns hook", t);
         }
 
         try {
             TrustHook.install();
+            Crash.note("trust ok");
         } catch (Throwable t) {
+            Crash.note("trust FAIL " + t);
             Log.e("trust hook", t);
         }
 
         try {
             PinHook.install();
+            Crash.note("pin ok");
         } catch (Throwable t) {
+            Crash.note("pin FAIL " + t);
             Log.e("pin hook", t);
         }
 
         try {
             ProxyServer.start();
+            Crash.note("proxy ok");
         } catch (Throwable t) {
+            Crash.note("proxy FAIL " + t);
             Log.e("proxy start", t);
         }
 
         try {
             PanelHook.install(lpparam);
+            Crash.note("panel ok");
         } catch (Throwable t) {
+            Crash.note("panel FAIL " + t);
             Log.e("panel hook", t);
         }
     }
