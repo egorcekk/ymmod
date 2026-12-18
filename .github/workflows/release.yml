@@ -16,6 +16,10 @@ on:
         description: 'Пометить как pre-release'
         type: boolean
         default: false
+      mode:
+        description: 'mod = с модулем, plain = патч без модуля (диагностика)'
+        required: true
+        default: 'mod'
 
 concurrency:
   group: release-${{ github.ref }}
@@ -197,8 +201,17 @@ jobs:
           ALIAS="${KEY_ALIAS:-ymmod}"
           PW2="${KEY_PASS2:-$KEY_PASS}"
           curl -fL --retry 3 -o lspatch.jar "$LSPATCH_JAR"
+          MODE="${{ github.event.inputs.mode || 'mod' }}"
+          MOD_ARG=""
+          SUFFIX="-mod"
+          if [ "$MODE" = "mod" ]; then
+            MOD_ARG="-m mod/*.apk"
+          else
+            SUFFIX="-plain"
+            echo "::notice::собираю патч БЕЗ модуля"
+          fi
           mkdir -p out
-          java -Xmx6g -jar lspatch.jar universal.apk -m mod/*.apk -o out -f \
+          java -Xmx6g -jar lspatch.jar universal.apk $MOD_ARG -o out -f \
             -k "$KS" "$KEY_PASS" "$ALIAS" "$PW2"
           APK=$(ls out/*.apk | head -1)
           BT="${ANDROID_HOME}/build-tools/34.0.0"
@@ -215,7 +228,7 @@ jobs:
           mv final.apk "$APK"
 
           VER=$("$BT/aapt" dump badging "$APK" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p" | head -1)
-          NAME="YandexMusic-${VER%%-*}-mod.apk"
+          NAME="YandexMusic-${VER%%-*}${SUFFIX}.apk"
           mv "$APK" "out/$NAME"
           echo "APK_NAME=$NAME" >> "$GITHUB_ENV"
 
