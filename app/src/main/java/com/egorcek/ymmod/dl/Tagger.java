@@ -1,6 +1,11 @@
 package com.egorcek.ymmod.dl;
 
 import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.OutputStream;
+import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
@@ -8,6 +13,8 @@ import java.util.List;
 /**
  * Теги без сторонних библиотек: ID3v2.3 для mp3 и VorbisComment+Picture для flac.
  * Обложка вшивается в файл — как в десктопном моде через ffmpeg.
+ *
+ * tagFile работает потоком: аудио не поднимается в память целиком.
  */
 public final class Tagger {
 
@@ -21,27 +28,53 @@ public final class Tagger {
         public String year = "";
     }
 
+    /** Больше этого метаданные из чужого файла не читаем. */
+    private static final int MAX_META = 2 * 1024 * 1024;
+
     private Tagger() {
     }
 
-    public static byte[] tag(byte[] audio, boolean flac, Meta meta, byte[] cover) {
+    public static boolean tagFile(File in, File out, boolean flac, Meta meta, byte[] cover) {
         try {
-            return flac ? flac(audio, meta, cover) : mp3(audio, meta, cover);
+            return flac ? flacFile(in, out, meta, cover) : mp3File(in, out, meta, cover);
         } catch (Throwable t) {
-            return audio;
+            return false;
         }
     }
 
     // ------------------------------------------------------------------- mp3
 
-    private static byte[] mp3(byte[] data, Meta m, byte[] cover) {
-        int offset = 0;
-        if (data.length > 10 && data[0] == 'I' && data[1] == 'D' && data[2] == '3') {
-            int size = ((data[6] & 0x7f) << 21) | ((data[7] & 0x7f) << 14) | ((data[8] & 0x7f) << 7) | (data[9] & 0x7f);
-            offset = 10 + size;
-            if (offset > data.length) offset = 0;
+    private static boolean mp3File(File in, File out, Meta m, byte[] cover) throws Exception {
+        int skip = 0;
+        byte[] head = new byte[10];
+        try (FileInputStream fis = new FileInputStream(in)) {
+            int n = fis.read(head);
+            if (n >= 10 && head[0] == 'I' && head[1] == 'D' && head[2] == '3') {
+                int size = ((head[6] & 0x7f) << 21) | ((head[7] & 0x7f) << 14)
+                        | ((head[8] & 0x7f) << 7) | (head[9] & 0x7f);
+                long total = 10L + size;
+                skip = (int) Math.min(total, in.length());
+            }
         }
 
+        byte[] id3 = id3Header(m, cover);
+        try (FileInputStream fis = new FileInputStream(in);
+             FileOutputStream fos = new FileOutputStream(out)) {
+            fos.write(id3);
+            long skipped = 0;
+            while (skipped < skip) {
+                long s = fis.skip(skip - skipped);
+                if (s <= 0) break;
+                skipped += s;
+            }
+            byte[] buf = new byte[64 * 1024];
+            int r;
+            while ((r = fis.read(buf)) > 0) fos.write(buf, 0, r);
+        }
+        return out.length() > skip;
+    }
+
+    private static byte[] id3Header(Meta m, byte[] cover) {
         ByteArrayOutputStream frames = new ByteArrayOutputStream();
         write(frames, textFrame("TIT2", m.title));
         write(frames, textFrame("TPE1", m.artists));
@@ -54,7 +87,7 @@ public final class Tagger {
         if (cover != null && cover.length > 0) write(frames, apic(cover));
 
         byte[] body = frames.toByteArray();
-        ByteArrayOutputStream out = new ByteArrayOutputStream(10 + body.length + data.length - offset);
+        ByteArrayOutputStream out = new ByteArrayOutputStream(10 + body.length);
         out.write('I');
         out.write('D');
         out.write('3');
@@ -64,7 +97,6 @@ public final class Tagger {
         byte[] size = syncSafe(body.length);
         out.write(size, 0, 4);
         write(out, body);
-        write(out, data, offset, data.length - offset);
         return out.toByteArray();
     }
 
@@ -117,64 +149,80 @@ public final class Tagger {
         byte[] data;
     }
 
-    private static byte[] flac(byte[] data, Meta m, byte[] cover) throws Exception {
-        if (data.length < 8 || data[0] != 'f' || data[1] != 'L' || data[2] != 'a' || data[3] != 'C') return data;
-
-        int pos = 4;
-        List<Block> blocks = new ArrayList<>();
-        int audioStart = data.length;
-        while (pos + 4 <= data.length) {
-            int b0 = data[pos] & 0xFF;
-            boolean last = (b0 & 0x80) != 0;
-            int type = b0 & 0x7F;
-            int len = ((data[pos + 1] & 0xFF) << 16) | ((data[pos + 2] & 0xFF) << 8) | (data[pos + 3] & 0xFF);
-            pos += 4;
-            if (pos + len > data.length) break;
-            Block b = new Block();
-            b.type = type;
-            b.data = new byte[len];
-            System.arraycopy(data, pos, b.data, 0, len);
-            blocks.add(b);
-            pos += len;
-            if (last) {
-                audioStart = pos;
-                break;
+    private static boolean flacFile(File in, File out, Meta m, byte[] cover) throws Exception {
+        List<Block> kept = new ArrayList<>();
+        long audioStart;
+        try (RandomAccessFile raf = new RandomAccessFile(in, "r")) {
+            byte[] magic = new byte[4];
+            if (raf.read(magic) != 4 || magic[0] != 'f' || magic[1] != 'L' || magic[2] != 'a' || magic[3] != 'C') {
+                return false;
+            }
+            long pos = 4;
+            int metaBytes = 0;
+            audioStart = raf.length();
+            while (pos + 4 <= raf.length()) {
+                raf.seek(pos);
+                byte[] hdr = new byte[4];
+                if (raf.read(hdr) != 4) break;
+                boolean last = (hdr[0] & 0x80) != 0;
+                int type = hdr[0] & 0x7F;
+                int len = ((hdr[1] & 0xFF) << 16) | ((hdr[2] & 0xFF) << 8) | (hdr[3] & 0xFF);
+                pos += 4;
+                if (pos + len > raf.length()) break;
+                metaBytes += len;
+                // теги и картинки выбрасываем, остальные блоки держим в памяти
+                if (type != 4 && type != 6 && type != 3 && metaBytes <= MAX_META) {
+                    Block b = new Block();
+                    b.type = type;
+                    b.data = new byte[len];
+                    raf.seek(pos);
+                    raf.readFully(b.data);
+                    kept.add(b);
+                }
+                pos += len;
+                if (last) {
+                    audioStart = pos;
+                    break;
+                }
             }
         }
-
-        List<Block> kept = new ArrayList<>();
-        for (Block b : blocks) {
-            // выкидываем старые теги и картинки
-            if (b.type == 4 || b.type == 6 || b.type == 3) continue;
-            kept.add(b);
-        }
-        if (kept.isEmpty()) return data;
+        if (kept.isEmpty()) return false;
 
         Block vc = new Block();
         vc.type = 4;
         vc.data = vorbisComment(m);
         kept.add(vc);
 
-        if (cover != null && cover.length > 0 && vc.data != null) {
+        if (cover != null && cover.length > 0) {
             Block pic = new Block();
             pic.type = 6;
             pic.data = flacPicture(cover);
             if (pic.data.length > 0) kept.add(pic);
         }
 
-        ByteArrayOutputStream out = new ByteArrayOutputStream(data.length + 64 * 1024);
-        write(out, "fLaC".getBytes(StandardCharsets.ISO_8859_1));
-        for (int i = 0; i < kept.size(); i++) {
-            Block b = kept.get(i);
-            boolean last = i == kept.size() - 1;
-            out.write((last ? 0x80 : 0x00) | (b.type & 0x7F));
-            out.write((b.data.length >>> 16) & 0xFF);
-            out.write((b.data.length >>> 8) & 0xFF);
-            out.write(b.data.length & 0xFF);
-            write(out, b.data);
+        try (FileInputStream fis = new FileInputStream(in);
+             FileOutputStream fos = new FileOutputStream(out)) {
+            write(fos, "fLaC".getBytes(StandardCharsets.ISO_8859_1));
+            for (int i = 0; i < kept.size(); i++) {
+                Block b = kept.get(i);
+                boolean last = i == kept.size() - 1;
+                fos.write((last ? 0x80 : 0x00) | (b.type & 0x7F));
+                fos.write((b.data.length >>> 16) & 0xFF);
+                fos.write((b.data.length >>> 8) & 0xFF);
+                fos.write(b.data.length & 0xFF);
+                write(fos, b.data);
+            }
+            long skipped = 0;
+            while (skipped < audioStart) {
+                long s = fis.skip(audioStart - skipped);
+                if (s <= 0) break;
+                skipped += s;
+            }
+            byte[] buf = new byte[64 * 1024];
+            int r;
+            while ((r = fis.read(buf)) > 0) fos.write(buf, 0, r);
         }
-        write(out, data, audioStart, data.length - audioStart);
-        return out.toByteArray();
+        return out.length() > audioStart;
     }
 
     private static byte[] vorbisComment(Meta m) {
@@ -272,7 +320,7 @@ public final class Tagger {
         out.write(b, 0, b.length);
     }
 
-    private static void write(ByteArrayOutputStream out, byte[] b, int off, int len) {
-        out.write(b, off, len);
+    private static void write(OutputStream out, byte[] b) throws Exception {
+        out.write(b, 0, b.length);
     }
 }
